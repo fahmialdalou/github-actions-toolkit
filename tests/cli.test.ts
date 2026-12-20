@@ -68,4 +68,25 @@ describe('wfguard CLI', () => {
     const result = await cli(['rules']);
     expect(result.out.split('\n')).toHaveLength(9);
   });
+
+  it('exits 2 for paths and outputs it cannot use', async () => {
+    expect((await cli(['pin', '/does/not/exist'])).code).toBe(2);
+    expect((await cli(['/does/not/exist'])).code).toBe(2);
+    expect((await cli([path.join(fixtures, 'secure.yml'), '--output', '/does/not/exist/x.txt'])).code).toBe(2);
+  });
+
+  it('reports parse errors in SARIF and only reads the top level of a directory', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'wfguard-'));
+    await writeFile(path.join(dir, 'bad.yml'), 'on: [push\njobs:');
+    await writeFile(path.join(await mkdtemp(path.join(dir, 'templates-')), 'list.yml'), '- a\n- b\n');
+    const result = await cli([dir, '--format', 'sarif']);
+    const sarif = JSON.parse(result.out);
+    expect(result.code).toBe(1);
+    expect(sarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(sarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
+    expect(
+      sarif.runs[0].invocations[0].toolExecutionNotifications[0].locations[0].physicalLocation.artifactLocation.uri,
+    ).toMatch(/bad\.yml$/);
+    expect(sarif.runs[0].tool.driver.rules[0].properties['security-severity']).toBe('8.0');
+  });
 });

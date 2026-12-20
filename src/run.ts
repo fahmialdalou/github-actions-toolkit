@@ -29,6 +29,15 @@ Suppress one finding with a comment on its line or the line above:
 type Io = { out: (text: string) => void; err: (text: string) => void; color: boolean; env: NodeJS.ProcessEnv };
 
 export async function run(argv: string[], io: Io): Promise<number> {
+  try {
+    return await main(argv, io);
+  } catch (error) {
+    io.err(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+}
+
+async function main(argv: string[], io: Io): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({

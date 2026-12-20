@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFile } from 'node:fs/promises';
 import { failed, lintPaths } from './lint.js';
 import { formatSarif, formatText } from './report.js';
@@ -14,13 +15,23 @@ if (!['error', 'warning', 'note', 'never'].includes(failOn)) {
 }
 const sarifPath = input('sarif', '');
 
-const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
-
-const result = await lintPaths(paths);
-process.stdout.write(`${formatText(result)}\n`);
-
 const escapeData = (value: string) => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 const escapeProperty = (value: string) => escapeData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+const cell = (value: string) => value.replace(/[\r\n]+/g, ' ').replaceAll('|', '\\|');
+
+const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+
+let result;
+try {
+  result = await lintPaths(paths);
+} catch (error) {
+  process.stdout.write(`::error::${escapeData(error instanceof Error ? error.message : String(error))}\n`);
+  process.exit(2);
+}
+
+// The plain report echoes workflow content; never let it be read as workflow commands.
+const token = randomUUID();
+process.stdout.write(`::stop-commands::${token}\n${formatText(result)}\n::${token}::\n`);
 
 // Annotations appear on the pull request diff.
 for (const finding of result.findings) {
@@ -37,7 +48,7 @@ const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
 if (summaryFile) {
   const rows = result.findings.map(
     (finding) =>
-      `| ${finding.severity} | \`${finding.ruleId}\` | ${finding.file}:${String(finding.line)} | ${finding.message.replaceAll('|', '\\|')} |`,
+      `| ${finding.severity} | \`${finding.ruleId}\` | ${cell(finding.file)}:${String(finding.line)} | ${cell(finding.message)} |`,
   );
   await appendFile(
     summaryFile,
