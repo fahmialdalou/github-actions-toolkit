@@ -6,9 +6,13 @@ on:
   workflow_call:
     inputs:
       node-version:
-        description: Node.js version or version file (e.g. 22, .nvmrc)
+        description: Node.js version (e.g. 22). Ignored when node-version-file is set.
         type: string
         default: '22'
+      node-version-file:
+        description: File holding the Node.js version, relative to the repository root (e.g. .nvmrc)
+        type: string
+        default: ''
       working-directory:
         description: Directory containing package.json
         type: string
@@ -50,7 +54,8 @@ jobs:
           package_json_file: ${{ inputs.working-directory }}/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
           cache: ${{ steps.pm.outputs.name }}
           cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.lockfile }}
       - name: Install
@@ -59,7 +64,14 @@ jobs:
         run: |
           case "$PM" in
             pnpm) pnpm install --frozen-lockfile ;;
-            yarn) yarn install --immutable ;;
+            yarn)
+              if [ -f .yarnrc.yml ]; then
+                corepack enable
+                yarn install --immutable
+              else
+                yarn install --frozen-lockfile
+              fi
+              ;;
             *) npm ci ;;
           esac
       - name: Run scripts

@@ -1,0 +1,35 @@
+name: Container build (reusable)
+
+# Builds a Docker image with an SBOM and provenance and pushes nothing. Safe for pull requests:
+# it needs only read access.
+on:
+  workflow_call:
+    inputs:
+      context:
+        type: string
+        default: .
+      file:
+        type: string
+        default: Dockerfile
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          push: false
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha

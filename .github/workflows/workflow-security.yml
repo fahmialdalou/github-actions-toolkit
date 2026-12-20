@@ -21,11 +21,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The action comes from the same commit as this reusable workflow, so it is pinned by construction.
+      # Check out the action from the exact repository and commit of this reusable workflow, so
+      # pinning the workflow pins the linter. Refuse to fall back to a default branch.
+      - name: Resolve this workflow's commit
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
+            echo "::error::job.workflow_repository / job.workflow_sha are not available on this runner"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: fahmialdalou/github-actions-toolkit
-          ref: ${{ github.job_workflow_sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: .wfguard
           persist-credentials: false
       - uses: ./.wfguard
