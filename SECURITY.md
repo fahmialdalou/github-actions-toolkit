@@ -2,7 +2,7 @@
 
 ## Reporting
 
-Please report vulnerabilities privately through GitHub's "Report a vulnerability" on this repository, not in a public issue. Include a workflow that reproduces the problem. I aim to reply within a week.
+Please report vulnerabilities privately through [GitHub security advisories](https://github.com/fahmialdalou/github-actions-toolkit/security/advisories/new), not in a public issue. Include a workflow that reproduces the problem. I aim to reply within a week.
 
 In scope:
 
