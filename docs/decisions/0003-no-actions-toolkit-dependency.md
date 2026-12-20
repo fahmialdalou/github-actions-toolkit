@@ -13,5 +13,5 @@ Bundle `src/action.ts` with esbuild into `dist/action.js` and commit it. Read in
 ## Consequences
 
 - One reviewable file and one runtime dependency (`yaml`) in what users execute.
-- The escaping rules for workflow commands are ours to get right; they are covered by the action code path and documented in the architecture notes.
+- The escaping rules for workflow commands are ours to get right. The first version missed that the plain report echoes workflow content and could carry a `::stop-commands::` of its own; it is now printed between random stop-commands markers, and `tests/action.test.ts` covers that case, the escaping, the summary and the output.
 - Contributors must rebuild `dist/` with source changes; the CI check makes forgetting visible.

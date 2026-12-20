@@ -10,4 +10,4 @@ All notable changes to this project are documented here. The format follows [Kee
 - Text, JSON and SARIF 2.1.0 output; `--fail-on`, `--disable`, and `# wfguard-ignore: rule-id` comments.
 - `wfguard pin` to rewrite action references to commit SHAs, keeping formatting and the original ref as a comment.
 - GitHub Action with pull request annotations, job summary and a `findings` output.
-- Reusable workflows: Node CI, container image with SBOM and provenance, release, workflow security scan, and Shopify Theme Check.
+- Reusable workflows: Node CI, container build (read-only, for pull requests) and container publish with SBOM, provenance and attestation, release, workflow security scan, and Shopify Theme Check.

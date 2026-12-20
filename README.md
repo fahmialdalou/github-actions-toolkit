@@ -9,7 +9,7 @@ $ wfguard tests/fixtures/insecure.yml
 tests/fixtures/insecure.yml:8:18   error    Job "build" grants write-all permissions  excessive-permissions
 tests/fixtures/insecure.yml:10:9   error    Job "build" checks out pull request code in a privileged workflow  dangerous-checkout
 tests/fixtures/insecure.yml:10:15  error    actions/checkout@v4 is not pinned to a commit SHA  unpinned-action
-tests/fixtures/insecure.yml:13:14  error    Job "build" interpolates ${{ github.event.pull_request.title }} into a script; pass it through env instead  script-injection
+tests/fixtures/insecure.yml:13:29  error    Job "build" interpolates ${{ github.event.pull_request.title }} into a script; pass it through env instead  script-injection
 ...
 1 file, 7 errors, 4 warnings, 1 note
 ```
@@ -18,17 +18,17 @@ tests/fixtures/insecure.yml:13:14  error    Job "build" interpolates ${{ github.
 
 ## What it checks
 
-| Rule                           | Severity | Finds                                                                                            |
-| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------ |
-| `unpinned-action`              | error    | `uses:` on a tag or branch instead of a 40-character SHA; `docker://` images without a digest    |
-| `excessive-permissions`        | error    | `permissions: write-all`                                                                         |
-| `script-injection`             | error    | Attacker-controlled `${{ }}` expressions inside `run:` or `actions/github-script`                |
-| `dangerous-checkout`           | error    | `pull_request_target` / `workflow_run` jobs that check out the pull request head                 |
-| `missing-permissions`          | warning  | Jobs that fall back to the repository's default token permissions                                |
-| `secrets-inherit`              | warning  | `secrets: inherit` into a reusable workflow                                                      |
-| `checkout-persist-credentials` | warning  | `actions/checkout` without `persist-credentials: false`, which leaves the token in `.git/config` |
-| `self-hosted-on-pull-request`  | warning  | Self-hosted runners reachable from pull requests                                                 |
-| `missing-timeout`              | note     | Jobs without `timeout-minutes` (default is six hours)                                            |
+| Rule                           | Severity | Finds                                                                                                                                                 |
+| ------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unpinned-action`              | error    | `uses:` on a tag or branch instead of a 40-character SHA; `docker://` images without a digest                                                         |
+| `excessive-permissions`        | error    | `permissions: write-all`                                                                                                                              |
+| `script-injection`             | error    | Attacker-controlled `${{ }}` expressions (any notation: `.title`, `['title']`, `toJSON(github.event.issue)`) inside `run:` or `actions/github-script` |
+| `dangerous-checkout`           | error    | `pull_request_target`, `workflow_run` and `issue_comment` jobs that check out the pull request head (warning in a `workflow_call` workflow)           |
+| `missing-permissions`          | warning  | Jobs that fall back to the repository's default token permissions                                                                                     |
+| `secrets-inherit`              | warning  | `secrets: inherit` into a reusable workflow                                                                                                           |
+| `checkout-persist-credentials` | warning  | `actions/checkout` without `persist-credentials: false`, which leaves the token in `.git/config`                                                      |
+| `self-hosted-on-pull-request`  | warning  | Self-hosted runners reachable from pull requests                                                                                                      |
+| `missing-timeout`              | note     | Jobs without `timeout-minutes` (default is six hours)                                                                                                 |
 
 `wfguard rules` prints the list. Each finding in SARIF carries the rule's full explanation and fix.
 
@@ -53,7 +53,7 @@ GITHUB_TOKEN=... node dist/cli.js pin --write
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (or a file that does not parse, or `pin` references that could not be resolved), `2` bad arguments.
 
-To accept one finding, say so where it happens, so the reason sits next to the code:
+To accept one finding, say so where it happens, so the reason sits next to the code. The comment applies to its own line, or, on a line of its own, to the line below:
 
 ```yaml
 # Deploy key is scoped to this environment; reviewed in #123
@@ -70,7 +70,7 @@ secrets: inherit
 +      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 ```
 
-Local actions (`./`) and references already on a SHA are left alone. Anything that cannot be resolved is reported and left unchanged, and the command exits 1. Set `GITHUB_TOKEN` to avoid the unauthenticated rate limit.
+Only the `uses:` of jobs and steps is touched; local actions (`./`) and references already on a SHA are left alone. A version comment already on the line is replaced, any other comment is kept after the tag, and in flow style (`{ uses: … }`) no comment is added because it would swallow the rest of the line. If the result would not parse, the file is left unchanged. Anything that cannot be resolved is reported and left unchanged, and the command exits 1. Set `GITHUB_TOKEN` to avoid the unauthenticated rate limit.
 
 ### As a GitHub Action
 
@@ -92,7 +92,7 @@ jobs:
           sarif: wfguard.sarif # optional
 ```
 
-Findings appear as annotations on the pull request diff and as a table in the job summary. The `findings` output holds the count. The action is a single bundled file (`dist/action.js`, Node 24) with no install step; CI fails if it drifts from the source.
+Findings appear as annotations on the pull request diff and as a table in the job summary. The plain report is printed between `::stop-commands::` markers, so text from a workflow under review cannot be read as a workflow command. The `findings` output holds the count. The action is a single bundled file (`dist/action.js`, Node 24) with no install step; CI fails if it drifts from the source.
 
 ## Reusable workflows
 
@@ -101,7 +101,8 @@ Every workflow in [`.github/workflows`](.github/workflows) is pinned, declares l
 | Workflow                | Does                                                                                                                                                   | Job permissions                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `node-ci.yml`           | Detects pnpm/yarn/npm from the lockfile (fails without one), frozen install, then runs each of `lint typecheck test build` that `package.json` defines | `contents: read`                                                              |
-| `container.yml`         | Buildx image with SBOM and `mode=max` provenance; when `push: true`, pushes to GHCR and adds a build provenance attestation                            | `contents: read`, `packages: write`, `id-token: write`, `attestations: write` |
+| `container-build.yml`   | Buildx image with SBOM and `mode=max` provenance, pushes nothing; safe for pull requests                                                               | `contents: read`                                                              |
+| `container-publish.yml` | Same build, pushed to GHCR with a build provenance attestation; call from push or tag events only                                                      | `contents: read`, `packages: write`, `id-token: write`, `attestations: write` |
 | `release.yml`           | On a `v*` tag: refuses if the tag does not match `package.json`, then creates a GitHub release with generated notes                                    | `contents: write`                                                             |
 | `workflow-security.yml` | Runs wfguard on the caller's workflows and uploads SARIF to code scanning                                                                              | `contents: read`, `security-events: write`                                    |
 | `shopify-theme.yml`     | Shopify Theme Check with a pinned `@shopify/cli` version; needs no store or credentials                                                                | `contents: read`                                                              |
@@ -121,7 +122,7 @@ jobs:
     permissions:
       contents: read
     with:
-      node-version: 22
+      node-version-file: .nvmrc # or node-version: 22
       scripts: lint typecheck test build
   workflows:
     uses: fahmialdalou/github-actions-toolkit/.github/workflows/workflow-security.yml@<commit-sha> # v0.1.0
@@ -130,7 +131,7 @@ jobs:
       security-events: write
 ```
 
-A reusable workflow cannot be given more permissions than its caller grants, so the caller's `permissions` block is the real ceiling. `workflow-security.yml` checks out the wfguard action at `github.job_workflow_sha`, the exact commit of the workflow you called, so pinning the workflow pins the linter too.
+A reusable workflow cannot be given more permissions than its caller grants, so the caller's `permissions` block is the real ceiling. `workflow-security.yml` checks out the wfguard action from `job.workflow_repository` at `job.workflow_sha`, the exact repository and commit of the workflow you called, so pinning the workflow pins the linter too. It fails rather than fall back to a default branch if those values are missing (they are not available on GitHub Enterprise Server).
 
 ## How it works
 
@@ -165,9 +166,11 @@ Details, including why rules work on the YAML AST rather than regex over text, a
 ## Limits
 
 - Static analysis only. It does not follow composite actions or reusable workflows into other repositories, and does not know what an action does with the token.
-- `script-injection` matches a curated list of attacker-controlled contexts (titles, bodies, branch names, commit messages, `inputs.*`). A value laundered through a step output or an environment variable set elsewhere is not traced.
+- `script-injection` matches a curated list of attacker-controlled contexts (titles, bodies, branch names, commit messages and author fields, whole event objects through `toJSON`). A value laundered through a step output or an environment variable set elsewhere is not traced. `inputs.*` is not flagged: `workflow_dispatch` inputs need write access, and what a caller passes to a reusable workflow is not traced.
 - `dangerous-checkout` recognises `actions/checkout` with a pull-request head `ref`; a `git fetch` of the PR in a `run:` step is not detected.
 - A SHA pin protects against a moved tag, not against a malicious commit you pinned. Review what you pin, and let Dependabot propose updates.
+- Like GitHub, only files directly in the given directory are read, not subdirectories.
+- The yarn branch of `node-ci.yml` (classic `--frozen-lockfile`, Berry via corepack and `--immutable`) is not exercised in this repository's CI, which uses pnpm.
 - Expressions are matched in `run:` and `actions/github-script`'s `script:`; other actions that evaluate their inputs as code are not modelled.
 
 ## Development
@@ -175,7 +178,7 @@ Details, including why rules work on the YAML AST rather than regex over text, a
 ```bash
 pnpm install
 pnpm format:check && pnpm lint && pnpm typecheck
-pnpm test        # 33 unit and CLI tests
+pnpm test        # 56 rule, pin, CLI and action tests
 pnpm build       # dist/cli.js and the bundled dist/action.js
 ```
 

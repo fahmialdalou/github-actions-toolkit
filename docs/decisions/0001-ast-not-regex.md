@@ -14,5 +14,6 @@ Parse with `yaml`'s `parseDocument`, which keeps node ranges, and build a small 
 
 - No false positives from comments, scripts or alternative YAML styles.
 - Findings point at exact lines and columns, which annotations and SARIF need.
-- `pin` can rewrite by offset, so it never reformats a file.
+- `pin` can rewrite by offset, so it never reformats a file. It re-parses its output and refuses to write a file that would not parse.
+- Anchors, aliases and merge keys are expanded before rules run, so a job written with them is checked like any other.
 - A dependency on `yaml` (no transitive dependencies). The action bundles it, so users install nothing.

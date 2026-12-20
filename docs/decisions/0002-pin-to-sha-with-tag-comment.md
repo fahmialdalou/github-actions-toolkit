@@ -14,4 +14,4 @@ A tag (`@v4`) or branch (`@main`) can be moved to different code by whoever cont
 
 - Upgrades become explicit pull requests (Dependabot), which is the point: a change in third-party code that runs with your token gets reviewed.
 - A SHA does not make the pinned code safe, only fixed. The README says so.
-- Reusable workflows in this repository are called by SHA too; `workflow-security.yml` checks out the action at `github.job_workflow_sha` so the linter is pinned with the workflow that runs it.
+- Reusable workflows in this repository are called by SHA too; `workflow-security.yml` checks out the action from `job.workflow_repository` at `job.workflow_sha`, and fails if they are empty, so the linter is pinned with the workflow that runs it.
