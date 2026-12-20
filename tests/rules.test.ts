@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { lintSource } from '../src/lint.js';
-import { UNTRUSTED_CONTEXT } from '../src/rules/index.js';
+import { normalize, UNTRUSTED_CONTEXT } from '../src/rules/index.js';
 
 const fixture = (name: string) => readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 const ids = (source: string) =>
@@ -15,7 +15,7 @@ describe('rules on a workflow with every problem', () => {
     expect(byRule('unpinned-action').map((finding) => finding.line)).toEqual([10, 18, 20]);
     expect(byRule('excessive-permissions').map((finding) => finding.line)).toEqual([8]);
     expect(byRule('dangerous-checkout').map((finding) => finding.line)).toEqual([10]);
-    expect(byRule('script-injection').map((finding) => finding.line)).toEqual([13, 16]);
+    expect(byRule('script-injection').map((finding) => finding.line)).toEqual([13, 17]);
     expect(byRule('self-hosted-on-pull-request').map((finding) => finding.line)).toEqual([7]);
     expect(byRule('secrets-inherit').map((finding) => finding.line)).toEqual([21]);
     expect(byRule('checkout-persist-credentials')).toHaveLength(1);
@@ -42,13 +42,18 @@ describe('script-injection', () => {
     'github.event.pull_request.body',
     'github.head_ref',
     'github.event.pull_request.head.ref',
-    'github.event.commits[0].message'.replace('[0]', '.0'),
+    'github.event.commits[0].message',
+    "github.event['pull_request']['title']",
+    'github.event.Pull_Request.Title',
+    'github.event.workflow_run.pull_requests[0].head.ref',
+    'github.event.discussion_comment.body',
+    'github.event.head_commit.committer.name',
+    'github.event.workflow_run.head_repository.description',
     'github.event.head_commit.author.email',
     'github.event.workflow_run.head_branch',
     'github.event.review_comment.body',
-    'github.event.inputs.name',
   ])('flags %s', (expression) => {
-    expect(UNTRUSTED_CONTEXT.test(expression)).toBe(true);
+    expect(UNTRUSTED_CONTEXT.test(normalize(expression))).toBe(true);
   });
 
   it.each([
@@ -57,8 +62,10 @@ describe('script-injection', () => {
     'github.repository',
     'secrets.TOKEN',
     'github.event.pull_request.head.sha',
+    'github.event.inputs.name',
+    'inputs.title',
   ])('allows %s', (expression) => {
-    expect(UNTRUSTED_CONTEXT.test(expression)).toBe(false);
+    expect(UNTRUSTED_CONTEXT.test(normalize(expression))).toBe(false);
   });
 
   it('ignores untrusted values passed through env, and run blocks without expressions', () => {
@@ -134,5 +141,92 @@ jobs:
 
   it('reports invalid YAML as an error instead of crashing', () => {
     expect(lintSource('w.yml', 'on: [push\njobs:').errors).toHaveLength(1);
+  });
+});
+
+const HEADER = `permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:`;
+
+describe('review regressions', () => {
+  it('points each injection at its own line in a multi-line script', () => {
+    const source = `on: issues
+${HEADER}
+      - run: |
+          echo ok
+          echo "\${{ github.event.issue.title }}"
+          echo "\${{ github.event.issue.title }}"
+          echo "\${{ toJSON(github.event.issue) }}"`;
+    expect(ids(source)).toEqual(['script-injection@10', 'script-injection@11', 'script-injection@12']);
+  });
+
+  it('suppresses only the annotated line, not the next one', () => {
+    const source = `on: push
+${HEADER}
+      - uses: a/b@v1 # wfguard-ignore: unpinned-action
+      - uses: c/d@v2`;
+    expect(ids(source)).toEqual(['unpinned-action@9']);
+  });
+
+  it('does not let one suppression cover a whole script', () => {
+    const source = `on: issues
+${HEADER}
+      # wfguard-ignore: script-injection
+      - run: echo "\${{ github.event.issue.title }}"
+      - run: |
+          echo "\${{ github.event.issue.body }}"`;
+    expect(ids(source)).toEqual(['script-injection@11']);
+  });
+
+  it('sees jobs and steps behind YAML anchors and merge keys', () => {
+    const source = `on: pull_request_target
+permissions: {}
+x-defaults: &defaults
+  runs-on: ubuntu-latest
+  timeout-minutes: 5
+x-steps: &steps
+  - uses: actions/checkout@v4
+    with:
+      persist-credentials: false
+      ref: \${{ github.event.pull_request.head.sha }}
+  - run: echo "\${{ github.event.pull_request.title }}"
+jobs:
+  a:
+    <<: *defaults
+    steps: *steps`;
+    expect(ids(source).sort()).toEqual(['dangerous-checkout@7', 'script-injection@11', 'unpinned-action@7'].sort());
+  });
+
+  it('flags issue_comment checkouts, merge commits and mixed-case checkout', () => {
+    const source = (trigger: string, ref: string) => `on: ${trigger}
+${HEADER}
+      - uses: Actions/Checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: \${{ false }}
+          ref: ${ref}`;
+    expect(ids(source('issue_comment', 'refs/pull/${{ github.event.issue.number }}/head'))).toEqual([
+      'dangerous-checkout@8',
+    ]);
+    expect(ids(source('pull_request_target', '${{ github.event.pull_request.merge_commit_sha }}'))).toEqual([
+      'dangerous-checkout@8',
+    ]);
+    const reusable = lintSource('w.yml', source('workflow_call', '${{ github.event.pull_request.head.sha }}'));
+    expect(reusable.findings.map((finding) => `${finding.ruleId}:${finding.severity}`)).toEqual([
+      'dangerous-checkout:warning',
+    ]);
+  });
+
+  it('flags self-hosted labels inside a runner group', () => {
+    const source = `on: pull_request
+permissions: {}
+jobs:
+  a:
+    runs-on: { group: prod, labels: [self-hosted] }
+    timeout-minutes: 5
+    steps: []`;
+    expect(ids(source)).toEqual(['self-hosted-on-pull-request@5']);
   });
 });

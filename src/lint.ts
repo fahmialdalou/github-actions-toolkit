@@ -8,9 +8,14 @@ export type LintResult = { findings: Finding[]; errors: Array<{ file: string; me
 
 const SUPPRESS = /#\s*wfguard-ignore:\s*([\w-]+(?:\s*,\s*[\w-]+)*)/;
 
-/** `# wfguard-ignore: rule-id` on the finding's line or the line above suppresses it. */
+/**
+ * `# wfguard-ignore: rule-id` at the end of the finding's line, or on a comment-only line directly
+ * above it, suppresses it. A trailing comment never reaches the next line.
+ */
 function suppressed(lines: string[], finding: Finding): boolean {
-  for (const line of [lines[finding.line - 1], lines[finding.line - 2]]) {
+  const above = lines[finding.line - 2];
+  const candidates = [lines[finding.line - 1], above?.trimStart().startsWith('#') ? above : undefined];
+  for (const line of candidates) {
     const ids = line
       ?.match(SUPPRESS)?.[1]
       ?.split(',')
@@ -32,18 +37,15 @@ export function lintSource(file: string, source: string, options: LintOptions = 
   return { findings, errors: [], files: [file] };
 }
 
+/** Like GitHub, reads the `.yml` and `.yaml` files directly in a directory, not in its subdirectories. */
 async function collect(target: string): Promise<string[]> {
   const info = await stat(target);
   if (info.isFile()) return [target];
   const entries = await readdir(target, { withFileTypes: true });
-  const nested = await Promise.all(
-    entries.map((entry) => {
-      const full = path.join(target, entry.name);
-      if (entry.isDirectory()) return collect(full);
-      return Promise.resolve(/\.ya?ml$/.test(entry.name) ? [full] : []);
-    }),
-  );
-  return nested.flat().sort();
+  return entries
+    .filter((entry) => entry.isFile() && /\.ya?ml$/.test(entry.name))
+    .map((entry) => path.join(target, entry.name))
+    .sort();
 }
 
 export async function collectFiles(targets: string[]): Promise<string[]> {

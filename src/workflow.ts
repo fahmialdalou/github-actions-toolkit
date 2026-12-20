@@ -1,4 +1,14 @@
-import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Node, type YAMLMap } from 'yaml';
+import {
+  isMap,
+  isScalar,
+  isSeq,
+  LineCounter,
+  parseDocument,
+  visit,
+  type Document,
+  type Node,
+  type YAMLMap,
+} from 'yaml';
 
 export type Severity = 'error' | 'warning' | 'note';
 
@@ -37,6 +47,7 @@ export class Workflow {
 
   private constructor(
     readonly file: string,
+    readonly source: string,
     readonly root: YAMLMap,
     private readonly lines: LineCounter,
   ) {
@@ -49,13 +60,30 @@ export class Workflow {
     const document = parseDocument(source, { lineCounter: lines, uniqueKeys: false });
     if (document.errors.length > 0) return { error: document.errors[0]?.message ?? 'Invalid YAML' };
     if (!isMap(document.contents)) return { error: 'A workflow must be a YAML mapping' };
-    return new Workflow(file, document.contents, lines);
+    expandAliases(document);
+    return new Workflow(file, source, document.contents, lines);
   }
 
   locate(node: unknown): Location {
     const range = (node as Node | null | undefined)?.range;
     if (!range) return { line: 1, column: 1 };
     const position = this.lines.linePos(range[0]);
+    return { line: position.line, column: position.col };
+  }
+
+  /**
+   * Location of `needle` inside a scalar's source text, so a finding in a multi-line script points
+   * at the offending line. Falls back to the scalar itself when the text is escaped differently.
+   */
+  locateText(node: unknown, needle: string, occurrence = 0): Location {
+    const range = (node as Node | null | undefined)?.range;
+    if (!range) return this.locate(node);
+    let index = range[0] - 1;
+    for (let seen = 0; seen <= occurrence; seen++) {
+      index = this.source.indexOf(needle, index + 1);
+      if (index === -1 || index >= range[1]) return this.locate(node);
+    }
+    const position = this.lines.linePos(index);
     return { line: position.line, column: position.col };
   }
 
@@ -74,6 +102,36 @@ export const text = (node: unknown): string | null => {
   const { value } = node;
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : null;
 };
+
+/**
+ * GitHub Actions accepts anchors, aliases and merge keys. Replace each alias with the node it
+ * refers to and apply `<<` merges, so rules see what GitHub runs. Findings inside an aliased block
+ * point at the anchor, which is where the fix goes.
+ */
+function expandAliases(document: Document): void {
+  visit(document, {
+    Alias(_key, alias) {
+      return alias.resolve(document);
+    },
+  });
+  visit(document, {
+    Map(_key, map) {
+      const merges = map.items.filter((pair) => isScalar(pair.key) && pair.key.value === '<<');
+      if (merges.length === 0) return;
+      map.items = map.items.filter((pair) => !merges.includes(pair));
+      for (const merge of merges) {
+        const sources = isSeq(merge.value) ? merge.value.items : [merge.value];
+        for (const source of sources) {
+          if (!isMap(source)) continue;
+          for (const pair of source.items) {
+            const key = text(pair.key);
+            if (key !== null && !map.has(key)) map.items.push(pair);
+          }
+        }
+      }
+    },
+  });
+}
 
 function readTriggers(node: unknown): Set<string> {
   if (isScalar(node)) return new Set([String(node.value)]);
