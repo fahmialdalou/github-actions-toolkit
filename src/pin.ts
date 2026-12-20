@@ -1,4 +1,5 @@
-import { isScalar, parseDocument, visit, type Scalar } from 'yaml';
+import { isScalar, parseDocument, type Scalar } from 'yaml';
+import { Workflow } from './workflow.js';
 
 export type PinChange = { from: string; to: string; line: number };
 export type PinFailure = { reference: string; line: number; reason: string };
@@ -39,32 +40,35 @@ export function githubResolver(
   };
 }
 
+const VERSION_COMMENT = /^#\s*v?\d[\w.+-]*\s*$/;
+
 /**
- * Rewrites `uses: owner/repo@tag` to `uses: owner/repo@<sha> # tag`. Edits the original text by offset,
- * so comments, quoting and formatting elsewhere in the file are untouched.
+ * Rewrites `uses: owner/repo@tag` to `uses: owner/repo@<sha> # tag` for jobs and steps. Edits the
+ * original text by offset, so comments, quoting and formatting elsewhere in the file are untouched.
+ * An existing version comment is replaced; any other comment is kept after the tag. Inside flow
+ * collections (`{ uses: … }`) no comment is added, because it would swallow the rest of the line.
  */
 export async function pinSource(
   source: string,
   resolve: Resolver,
 ): Promise<{ source: string; changes: PinChange[]; failures: PinFailure[] }> {
-  const document = parseDocument(source);
-  const targets: Scalar[] = [];
-  visit(document, {
-    Pair(_key, pair) {
-      if (
-        isScalar(pair.key) &&
-        pair.key.value === 'uses' &&
-        isScalar(pair.value) &&
-        typeof pair.value.value === 'string'
-      ) {
-        targets.push(pair.value);
-      }
-    },
-  });
+  const workflow = Workflow.parse('workflow', source);
+  if (!(workflow instanceof Workflow)) {
+    return { source, changes: [], failures: [{ reference: '(file)', line: 1, reason: workflow.error }] };
+  }
+  const targets = new Map<Scalar, boolean>();
+  for (const job of workflow.jobs) {
+    const containers = [job.node, ...job.steps.map((step) => step.node)];
+    for (const container of containers) {
+      const node = container.get('uses', true);
+      if (isScalar(node) && typeof node.value === 'string') targets.set(node, container.flow === true);
+    }
+  }
 
+  const lineOf = (offset: number) => source.slice(0, offset).split('\n').length;
   const edits: Array<{ start: number; end: number; replacement: string; change: PinChange }> = [];
   const failures: PinFailure[] = [];
-  for (const node of targets) {
+  for (const [node, inFlow] of targets) {
     const value = node.value as string;
     const match = PINNABLE.exec(value);
     if (!match || FULL_SHA.test(match[4] ?? '') || !node.range) continue;
@@ -73,29 +77,45 @@ export async function pinSource(
     try {
       sha = await resolve(`${owner ?? ''}/${repo ?? ''}`, ref);
     } catch (error) {
-      failures.push({
-        reference: value,
-        line: source.slice(0, node.range[0]).split('\n').length,
-        reason: (error as Error).message,
-      });
+      failures.push({ reference: value, line: lineOf(node.range[0]), reason: (error as Error).message });
       continue;
     }
     const pinned = `${owner ?? ''}/${repo ?? ''}${subpath}@${sha}`;
     const [start, valueEnd] = node.range;
-    const lineEnd = source.indexOf('\n', valueEnd) === -1 ? source.length : source.indexOf('\n', valueEnd);
-    const hasComment = /#/.test(source.slice(valueEnd, lineEnd));
     const quote = source[start] === '"' || source[start] === "'" ? source[start] : '';
-    edits.push({
-      start,
-      end: valueEnd,
-      replacement: `${quote}${pinned}${quote}${hasComment ? '' : ` # ${ref}`}`,
-      change: { from: value, to: pinned, line: source.slice(0, start).split('\n').length },
-    });
+    const change = { from: value, to: pinned, line: lineOf(start) };
+    if (inFlow) {
+      edits.push({ start, end: valueEnd, replacement: `${quote}${pinned}${quote}`, change });
+      continue;
+    }
+    const newline = source.indexOf('\n', valueEnd);
+    const lineEnd = newline === -1 ? source.length : newline;
+    const rest = source.slice(valueEnd, lineEnd);
+    const hash = rest.search(/(^|\s)#/);
+    const existing = hash === -1 ? '' : rest.slice(rest.indexOf('#', hash)).trimEnd();
+    const comment =
+      existing === '' || VERSION_COMMENT.test(existing) ? `# ${ref}` : `# ${ref} ${existing.slice(1).trim()}`;
+    edits.push({ start, end: lineEnd, replacement: `${quote}${pinned}${quote} ${comment}`, change });
   }
 
   let output = source;
   for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
     output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
+  }
+  const check = parseDocument(output);
+  if (check.errors.length > 0) {
+    return {
+      source,
+      changes: [],
+      failures: [
+        ...failures,
+        {
+          reference: '(file)',
+          line: 1,
+          reason: `Pinning would produce invalid YAML; file left unchanged (${check.errors[0]?.message ?? ''})`,
+        },
+      ],
+    };
   }
   return { source: output, changes: edits.map((edit) => edit.change), failures };
 }

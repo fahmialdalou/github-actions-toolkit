@@ -1,3 +1,4 @@
+import { parseDocument } from 'yaml';
 import { describe, expect, it, vi } from 'vitest';
 import { githubResolver, pinSource } from '../src/pin.js';
 
@@ -23,7 +24,7 @@ describe('pinSource', () => {
     const { source: pinned, changes } = await pinSource(source, resolve);
 
     expect(pinned).toContain(`- uses: actions/checkout@${SHA} # v4\n`);
-    expect(pinned).toContain(`- uses: "actions/setup-node@${OTHER}" # keep me`);
+    expect(pinned).toContain(`- uses: "actions/setup-node@${OTHER}" # v4 keep me`);
     expect(pinned).toContain(`- uses: github/codeql-action/upload-sarif@${OTHER} # v3`);
     expect(pinned).toContain('- uses: ./local');
     expect(pinned).toContain(`uses: acme/flows/.github/workflows/ci.yml@${OTHER} # main`);
@@ -59,5 +60,37 @@ describe('githubResolver', () => {
     await expect(resolve('actions/checkout', 'v999')).rejects.toThrow(
       'Could not resolve actions/checkout@v999: HTTP 422',
     );
+  });
+});
+
+describe('pinSource edge cases', () => {
+  const resolve = () => Promise.resolve(SHA);
+
+  it('keeps flow-style YAML valid', async () => {
+    const source = `jobs:\n  a:\n    steps: [{uses: actions/checkout@v4, with: {persist-credentials: false}}]\n`;
+    const result = await pinSource(source, resolve);
+    expect(result.source).toBe(
+      `jobs:\n  a:\n    steps: [{uses: actions/checkout@${SHA}, with: {persist-credentials: false}}]\n`,
+    );
+    expect(parseDocument(result.source).errors).toEqual([]);
+  });
+
+  it('replaces a stale version comment and keeps other comments', async () => {
+    const source = `jobs:\n  a:\n    steps:\n      - uses: actions/upload-artifact@v4 # v3\n      - uses: actions/setup-node@v4 # TODO pin\n`;
+    const { source: pinned } = await pinSource(source, resolve);
+    expect(pinned).toContain(`actions/upload-artifact@${SHA} # v4\n`);
+    expect(pinned).toContain(`actions/setup-node@${SHA} # v4 TODO pin\n`);
+  });
+
+  it('only rewrites uses of jobs and steps', async () => {
+    const source = `jobs:\n  a:\n    steps:\n      - uses: ./local\n        with:\n          uses: some/thing@v1\n`;
+    expect((await pinSource(source, resolve)).changes).toEqual([]);
+  });
+
+  it('pins an aliased step once', async () => {
+    const source = `x: &step\n  uses: actions/checkout@v4\njobs:\n  a:\n    steps: [*step]\n  b:\n    steps:\n      - *step\n`;
+    const result = await pinSource(source, resolve);
+    expect(result.changes).toHaveLength(1);
+    expect(parseDocument(result.source).errors).toEqual([]);
   });
 });
