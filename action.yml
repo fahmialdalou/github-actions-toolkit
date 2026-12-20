@@ -1,0 +1,22 @@
+name: wfguard
+description: Security linter for GitHub Actions workflows. Annotates findings on the pull request and can produce SARIF for code scanning.
+author: Fahmi Aldalou
+branding:
+  icon: shield
+  color: orange
+inputs:
+  paths:
+    description: Space-separated workflow files or directories.
+    default: .github/workflows
+  fail-on:
+    description: Fail at or above this severity (error, warning, note, never).
+    default: warning
+  sarif:
+    description: Write a SARIF report to this path, for github/codeql-action/upload-sarif.
+    default: ''
+outputs:
+  findings:
+    description: Number of findings.
+runs:
+  using: node24
+  main: dist/action.js
