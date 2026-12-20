@@ -1,0 +1,78 @@
+name: Node CI (reusable)
+
+# Install, lint, typecheck, test and build a Node project with least-privilege defaults.
+# Runs each script only if package.json defines it, so one workflow fits most repositories.
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version or version file (e.g. 22, .nvmrc)
+        type: string
+        default: '22'
+      working-directory:
+        description: Directory containing package.json
+        type: string
+        default: .
+      scripts:
+        description: Space-separated package.json scripts to run, in order, when present
+        type: string
+        default: lint typecheck test build
+      timeout-minutes:
+        type: number
+        default: 15
+
+permissions: {}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect package manager
+        id: pm
+        run: |
+          if [ -f pnpm-lock.yaml ]; then pm=pnpm; lockfile=pnpm-lock.yaml
+          elif [ -f yarn.lock ]; then pm=yarn; lockfile=yarn.lock
+          elif [ -f package-lock.json ]; then pm=npm; lockfile=package-lock.json
+          else echo "::error::No lockfile found; commit one so installs are reproducible"; exit 1; fi
+          { echo "name=$pm"; echo "lockfile=$lockfile"; } >> "$GITHUB_OUTPUT"
+      - if: steps.pm.outputs.name == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.working-directory }}/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ steps.pm.outputs.name }}
+          cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.lockfile }}
+      - name: Install
+        env:
+          PM: ${{ steps.pm.outputs.name }}
+        run: |
+          case "$PM" in
+            pnpm) pnpm install --frozen-lockfile ;;
+            yarn) yarn install --immutable ;;
+            *) npm ci ;;
+          esac
+      - name: Run scripts
+        env:
+          PM: ${{ steps.pm.outputs.name }}
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          for script in $SCRIPTS; do
+            if SCRIPT="$script" node -e "process.exit(require('./package.json').scripts?.[process.env.SCRIPT] ? 0 : 1)"; then
+              echo "::group::$script"
+              "$PM" run "$script"
+              echo "::endgroup::"
+            else
+              echo "Skipping $script (not defined)"
+            fi
+          done

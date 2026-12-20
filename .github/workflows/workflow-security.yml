@@ -1,0 +1,39 @@
+name: Workflow security (reusable)
+
+# Lints the caller's workflows with wfguard and uploads the result to code scanning.
+on:
+  workflow_call:
+    inputs:
+      fail-on:
+        type: string
+        default: error
+
+permissions: {}
+
+jobs:
+  wfguard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The action comes from the same commit as this reusable workflow, so it is pinned by construction.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: fahmialdalou/github-actions-toolkit
+          ref: ${{ github.job_workflow_sha }}
+          path: .wfguard
+          persist-credentials: false
+      - uses: ./.wfguard
+        with:
+          fail-on: ${{ inputs.fail-on }}
+          sarif: wfguard.sarif
+      - if: always()
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: wfguard.sarif
+          category: wfguard

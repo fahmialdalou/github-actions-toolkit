@@ -1,0 +1,39 @@
+name: Shopify theme check (reusable)
+
+# Runs Shopify's Theme Check on a theme directory. Needs no store or credentials.
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: Theme root (contains layout/, sections/, templates/)
+        type: string
+        default: .
+      cli-version:
+        description: '@shopify/cli version, pinned so a release cannot change results unannounced'
+        type: string
+        default: 5.2.8
+      fail-level:
+        type: string
+        default: error
+
+permissions: {}
+
+jobs:
+  theme-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Theme Check
+        env:
+          CLI_VERSION: ${{ inputs.cli-version }}
+          THEME_PATH: ${{ inputs.path }}
+          FAIL_LEVEL: ${{ inputs.fail-level }}
+        run: npx --yes "@shopify/cli@$CLI_VERSION" theme check --path "$THEME_PATH" --fail-level "$FAIL_LEVEL" --no-input
